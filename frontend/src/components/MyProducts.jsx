@@ -1,0 +1,519 @@
+import { Input } from "@/components/ui/input.jsx";
+import { Edit, Search, Trash2 } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select.jsx";
+import { Card, CardContent, CardFooter } from "@/components/ui/card.jsx";
+import { Button } from "@/components/ui/button.jsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.jsx";
+import { Label } from "@/components/ui/label.jsx";
+import { Textarea } from "@/components/ui/textarea.jsx";
+import { useEffect, useState } from "react";
+import axios from "axios";
+import { useDispatch, useSelector } from "react-redux";
+import { setProducts } from "@/redux/slices/productSlice.js";
+import useErrorLogout from "@/hooks/use-error-logout.jsx";
+import toast from "react-hot-toast";
+
+function MyProducts() {
+  const [category, setCategory] = useState("all");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [shortDescription, setShortDescription] = useState("");
+  const [selectedFiles, setSelectedFiles] = useState([]);
+
+  const { products } = useSelector((state) => state.product);
+  const { handleErrorLogout } = useErrorLogout();
+  const dispatch = useDispatch();
+
+  const API_URL = import.meta.env.VITE_API_URL;
+
+  useEffect(() => {
+    dispatch(setProducts([]));
+  }, [dispatch]);
+
+  useEffect(() => {
+    const getMyProducts = async () => {
+      try {
+        const res = await axios.get(
+          `${API_URL}/get-my-products?category=${category}&search=${searchTerm}`,
+          {
+            headers: {
+              Authorization: `Bearer ${localStorage.getItem("token")}`,
+            },
+          }
+        );
+
+        const responseData = res.data;
+        const list = responseData.data || responseData.products || [];
+        dispatch(setProducts(list));
+      } catch (err) {
+        handleErrorLogout(err, "Error occurred while fetching your products");
+      }
+    };
+
+    getMyProducts();
+  }, [searchTerm, category, dispatch, handleErrorLogout, API_URL]);
+
+  const removeFromBlacklist = async (id) => {
+    try {
+      const res = await axios.put(
+        `${API_URL}/remove-blacklist-product/${id}`,
+        null,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+
+      const removeResp = res.data;
+      const { message } = removeResp;
+      toast.success(`${message}`);
+
+      const refreshResp = await axios.get(
+        `${API_URL}/get-my-products?category=${category}&search=${searchTerm}`,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+      const refreshData = refreshResp.data;
+      const list = refreshData.data || refreshData.products || [];
+      dispatch(setProducts(list));
+    } catch (err) {
+      handleErrorLogout(err, "Error Occured while reverting changes");
+    }
+  };
+
+  const blacklistProduct = async (id) => {
+    try {
+      const res = await axios.put(
+        `${API_URL}/blacklist-product/${id}`,
+        null,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+
+      const blacklistResp = res.data;
+      const { message, data: respData } = blacklistResp;
+      toast.custom((t) => (
+        <div
+          className={`bg-white px-4 sm:px-6 py-3 sm:py-4 shadow-md rounded-md flex items-center gap-2 sm:gap-4 ${
+            t.visible ? "animate-enter" : "animate-leave"
+          }`}
+        >
+          <div className="flex-1">
+            <p className="font-medium text-green-700">Success</p>
+            <p className="text-xs sm:text-sm text-gray-700 whitespace-pre-line">
+              {message}
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              removeFromBlacklist(respData._id);
+              toast.dismiss(t.id);
+            }}
+            className="text-xs sm:text-sm text-blue-600 font-semibold hover:underline"
+          >
+            Undo
+          </button>
+        </div>
+      ));
+
+      const refreshResp = await axios.get(
+        `${API_URL}/get-my-products?category=${category}&search=${searchTerm}`,
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+      const refreshData = refreshResp.data;
+      const list = refreshData.data || refreshData.products || [];
+      dispatch(setProducts(list));
+    } catch (err) {
+      handleErrorLogout(err, "Error Occured while blacklisting product");
+    }
+  };
+
+  // helper: robust image URL extractor
+  const getImageUrl = (product) => {
+    const first = product?.images?.[0];
+    if (!first) return "/placeholder.png";
+    if (typeof first === "string") return first;
+    if (first?.url) return first.url;
+    return "/placeholder.png";
+  };
+
+  const getProductTitle = (p) => p?.name || p?.title || "Untitled";
+
+  // EDIT
+  const handleEdit = (product) => {
+    setEditingProduct(product);
+    setShortDescription(product.shortDescription || "");
+    setSelectedFiles([]);
+    setIsEditModalOpen(true);
+  };
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    const formData = new FormData(e.currentTarget);
+
+    const updatedProduct = {
+      ...editingProduct,
+      name: formData.get("name"),
+      shortDescription,
+      description: formData.get("description"),
+      price: formData.get("price"),
+      color: formData.get("color"),
+      category: formData.get("category"),
+      status: formData.get("status") || editingProduct.status || "available",
+    };
+
+    dispatch(
+      setProducts(products.map((p) => (p._id === updatedProduct._id ? updatedProduct : p)))
+    );
+
+    try {
+      const res = await axios.put(
+        `${API_URL}/update-product/${editingProduct._id}`,
+        {
+          name: updatedProduct.name,
+          shortDescription: updatedProduct.shortDescription,
+          description: updatedProduct.description,
+          price: updatedProduct.price,
+          color: updatedProduct.color,
+          category: updatedProduct.category,
+          status: updatedProduct.status,
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+
+      const resBody = res.data;
+      const { message, product: serverProduct } = resBody;
+      toast.success(message || "Updated");
+
+      if (serverProduct) {
+        dispatch(setProducts(products.map((p) => (p._id === serverProduct._id ? serverProduct : p))));
+      }
+
+      setIsEditModalOpen(false);
+      setEditingProduct(null);
+    } catch (error) {
+      handleErrorLogout(error, "Error occured while updating product");
+    }
+  };
+
+  const handleFilesChange = (e) => {
+    const files = Array.from(e.target.files || []);
+    setSelectedFiles(files);
+  };
+
+  const uploadImages = async () => {
+    if (!editingProduct) return;
+    if (!selectedFiles || selectedFiles.length === 0) {
+      toast.error("Select images before uploading");
+      return;
+    }
+
+    const fd = new FormData();
+    selectedFiles.forEach((file) => fd.append("images", file));
+
+    try {
+      const res = await axios.put(`${API_URL}/update-product-images/${editingProduct._id}`, fd, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+          "Content-Type": "multipart/form-data",
+        },
+      });
+
+      const respBody = res.data;
+      const { product: updatedFromServer, message } = respBody;
+      toast.success(message || "Images updated");
+
+      if (updatedFromServer) {
+        dispatch(setProducts(products.map((p) => (p._id === updatedFromServer._id ? updatedFromServer : p))));
+      }
+
+      setSelectedFiles([]);
+      setEditingProduct(updatedFromServer);
+    } catch (err) {
+      handleErrorLogout(err, "Error uploading images");
+    }
+  };
+
+  // CHANGE STATUS
+  const handleStatusChange = async (product, newStatus) => {
+    const prevStatus = product.status;
+
+    dispatch(
+      setProducts(products.map((p) => (p._id === product._id ? { ...p, status: newStatus } : p)))
+    );
+
+    try {
+      await axios.put(
+        `${API_URL}/update-product/${product._id}`,
+        { status: newStatus },
+        {
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem("token")}`,
+          },
+        }
+      );
+      toast.success("Product status updated");
+    } catch (err) {
+      dispatch(
+        setProducts(products.map((p) => (p._id === product._id ? { ...p, status: prevStatus } : p)))
+      );
+      handleErrorLogout(err, "Error occured while updating product status");
+    }
+  };
+
+  // DELETE
+  const handleDelete = async (id) => {
+    const ok = window.confirm("Are you sure you want to delete this product? This action cannot be undone.");
+    if (!ok) return;
+
+    try {
+      await axios.delete(`${API_URL}/delete-product/${id}`, {
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem("token")}`,
+        },
+      });
+
+      dispatch(setProducts(products.filter((p) => p._id !== id)));
+      toast.success("Product deleted successfully");
+    } catch (err) {
+      handleErrorLogout(err, "Error occured while deleting product");
+    }
+  };
+
+  return (
+    <>
+      <div className="mx-auto w-full px-4 sm:px-6 lg:px-8 -z-10">
+        <h1 className="text-2xl sm:text-3xl font-bold mb-4 sm:mb-8">My Products</h1>
+
+        {/* Filters */}
+        <div className="mb-4 sm:mb-8">
+          <form className="flex flex-col md:flex-row gap-4 w-full">
+            <div className="w-full">
+              <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="search">
+                Search Products
+              </label>
+              <div className="relative">
+                <Input type="text" id="search" placeholder="Search by name or description" className="pl-10 w-full" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+                <Search size={20} className="absolute top-1/2 left-3 text-gray-500 transform -translate-y-1/2" />
+              </div>
+            </div>
+            <div className="w-full sm:w-1/2 md:w-1/3 lg:w-1/4">
+              <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="Category">Category</label>
+              <Select value={category} onValueChange={(value) => setCategory(value)}>
+                <SelectTrigger id="Category" className="w-full">
+                  <SelectValue placeholder="Select Category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All</SelectItem>
+                  <SelectItem value="Textbooks">Textbooks</SelectItem>
+                  <SelectItem value="Electronics">Electronics</SelectItem>
+                  <SelectItem value="Furniture">Furniture</SelectItem>
+                  <SelectItem value="Clothing">Clothing</SelectItem>
+                  <SelectItem value="Stationary">Stationary</SelectItem>
+                  <SelectItem value="Sports & Fitness Gear">Sports & Fitness Gear</SelectItem>
+                  <SelectItem value="Dorm & Apartment Essentials">Dorm & Apartment Essentials</SelectItem>
+                  <SelectItem value="Others">Others</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </form>
+        </div>
+
+        {/* Product Grid */}
+        {products?.length === 0 ? (
+          <p className="text-center text-gray-500 mt-8">You haven't posted any products yet, or none match your search criteria.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+            {products?.map((product) => (
+              <Card key={product._id} className="flex flex-col w-full shadow-md hover:shadow-xl transition-shadow duration-200">
+                <div className="relative">
+                  <img src={getImageUrl(product)} alt={getProductTitle(product)} className="rounded-t-lg h-48 sm:h-64 w-full object-cover bg-gray-100" />
+                  <hr className="border-t border-gray-200" />
+                </div>
+
+                <CardContent className="flex-grow px-3 sm:px-4 pt-3 sm:pt-4">
+                  <h3 className="text-base sm:text-lg font-semibold mb-2">{getProductTitle(product)}</h3>
+                  <p className="text-xs sm:text-sm text-gray-600 mb-3 sm:mb-4 line-clamp-2">{product.shortDescription}</p>
+                  <p className="text-base sm:text-lg font-bold">₹{product.price?.toLocaleString?.()}</p>
+
+                  {/* Status display + quick change */}
+                  <div className="mt-3">
+                    <span className="block text-xs text-gray-500 mb-1">Status</span>
+                    <Select value={product.status || "available"} onValueChange={(value) => handleStatusChange(product, value)}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="available">Available</SelectItem>
+                        <SelectItem value="sold">Sold</SelectItem>
+                        <SelectItem value="hidden">Hidden</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </CardContent>
+
+                <CardFooter className="p-3 sm:p-4 pt-0 flex flex-col space-y-2">
+                  <Button variant="outline" className="w-full text-sm" onClick={() => handleEdit(product)}>
+                    <Edit className="mr-2 h-4 w-4" /> Edit
+                  </Button>
+
+                  <Button onClick={() => {!product.blacklisted ? blacklistProduct(product._id) : removeFromBlacklist(product._id);}} className="w-full text-xs sm:text-sm">
+                    {!product.blacklisted ? "Blacklist Product" : "Remove from Blacklist"}
+                  </Button>
+
+                  <Button variant="destructive" className="w-full text-xs sm:text-sm flex items-center justify-center gap-1" onClick={() => handleDelete(product._id)}>
+                    <Trash2 className="h-4 w-4" />
+                    Delete Product
+                  </Button>
+                </CardFooter>
+              </Card>
+            ))}
+          </div>
+        )}
+
+        {/* Edit Product Modal */}
+        <Dialog open={isEditModalOpen} onOpenChange={setIsEditModalOpen}>
+          <DialogContent className="sm:max-w-[625px] max-w-[95vw] p-4 sm:p-6">
+            <DialogHeader>
+              <DialogTitle>Edit Product</DialogTitle>
+            </DialogHeader>
+
+            <div className="grid gap-4 py-3 sm:py-4">
+              <form onSubmit={handleEditSubmit} className="space-y-4">
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="name">Name</Label>
+                  <Input id="name" name="name" defaultValue={editingProduct?.name || editingProduct?.title} />
+                </div>
+
+                <div className="space-y-2 sm:space-y-4 mb-3 sm:mb-5">
+                  <Label htmlFor="shortDescription" className="font-medium">
+                    Short Description
+                    <span className="text-xs text-gray-500 ml-2 sm:ml-3">{shortDescription.length}/100 characters</span>
+                  </Label>
+                  <Textarea rows="1" id="shortDescription" name="shortDescription" placeholder="Enter a brief description" className="mt-1 h-10 resize-none" maxLength={100} value={shortDescription} onChange={(e) => setShortDescription(e.target.value)} required />
+                </div>
+
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="description">Description</Label>
+                  <Textarea id="description" name="description" defaultValue={editingProduct?.description} />
+                </div>
+
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="price">Price</Label>
+                  <Input id="price" name="price" type="number" defaultValue={editingProduct?.price} />
+                </div>
+
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="color">Color</Label>
+                  <Input id="color" name="color" defaultValue={editingProduct?.color} />
+                </div>
+
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="category">Category</Label>
+                  <Select name="category" defaultValue={editingProduct?.category} required>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select a category" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Textbooks">Textbooks</SelectItem>
+                      <SelectItem value="Electronics">Electronics</SelectItem>
+                      <SelectItem value="Furniture">Furniture</SelectItem>
+                      <SelectItem value="Clothing">Clothing</SelectItem>
+                      <SelectItem value="Stationary">Stationary</SelectItem>
+                      <SelectItem value="Sports & Fitness Gear">Sports & Fitness Gear</SelectItem>
+                      <SelectItem value="Dorm & Apartment Essentials">Dorm & Apartment Essentials</SelectItem>
+                      <SelectItem value="Others">Others</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid gap-2 sm:gap-4 items-center">
+                  <Label htmlFor="status">Status</Label>
+                  <Select name="status" defaultValue={editingProduct?.status || "available"}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select status" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="available">Available</SelectItem>
+                      <SelectItem value="sold">Sold</SelectItem>
+                      <SelectItem value="hidden">Hidden</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <DialogFooter>
+                  <Button type="submit">Save Changes</Button>
+                </DialogFooter>
+              </form>
+
+              {/* Image upload area */}
+              <div className="mt-2">
+                <Label>Update Images (max 4)</Label>
+                <input type="file" accept="image/*" multiple onChange={handleFilesChange} className="mt-2" />
+                <div className="flex gap-2 mt-3">
+                  <Button onClick={uploadImages} disabled={!selectedFiles || selectedFiles.length === 0}>Upload Images</Button>
+                  <Button variant="outline" onClick={() => { setSelectedFiles([]); }}>Clear</Button>
+                </div>
+
+                {/* Preview selected files */}
+                {selectedFiles && selectedFiles.length > 0 && (
+                  <div className="mt-3 grid grid-cols-3 gap-2">
+                    {selectedFiles.map((f, i) => (
+                      <div key={i} className="h-24 w-full overflow-hidden rounded-md border">
+                        <img src={URL.createObjectURL(f)} alt={`preview-${i}`} className="h-full w-full object-cover" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* show current product images */}
+                {editingProduct?.images && editingProduct.images.length > 0 && (
+                  <div className="mt-4">
+                    <Label>Current Images</Label>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {editingProduct.images.map((img, idx) => (
+                        <div key={idx} className="h-24 w-full overflow-hidden rounded-md border">
+                          <img src={typeof img === "string" ? img : img.url} alt={`current-${idx}`} className="h-full w-full object-cover" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </>
+  );
+}
+
+export default MyProducts;
